@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>بوت تداول MT5 المحاكي</title>
+<style>
+body { font-family: Arial; margin:0; background:#f2f2f2; text-align:center; }
+header { background:#1f2937; color:white; padding:15px; }
+#chartContainer { width:95%; height:400px; margin:15px auto; background:white; border-radius:10px; }
+#stats { max-width:420px; margin:0 auto; background:white; padding:15px; border-radius:10px; text-align:right; }
+.stat { margin:5px 0; font-size:16px; }
+#log { max-width:420px; height:150px; margin:10px auto; background:#eee; overflow-y:auto; padding:10px; border-radius:10px; font-size:14px; text-align:right; }
+.green { color:green; }
+.red { color:red; }
+.signal { font-weight:bold; font-size:16px; }
+.orderBlock { color:blue; opacity:0.3; }
+.fvg { color:orange; opacity:0.3; }
+.bos { color:purple; font-weight:bold; }
+</style>
+<script src="https://unpkg.com/lightweight-charts/dist/lightweight-charts.standalone.production.js"></script>
+</head>
+<body>
+
+<header>
+<h1>🤖 بوت تداول MT5 المحاكي</h1>
+<p>بوت تداول تجريبي متقدم مع شارت مثل MT5</p>
+</header>
+
+<div id="chartContainer"></div>
+
+<div id="stats">
+<div class="stat">💰 الرصيد: <b id="balance">1000</b> $</div>
+<div class="stat">📦 الوحدات: <b id="holdings">0</b></div>
+<div class="stat">💲 السعر الحالي: <b id="price">100</b></div>
+<div class="stat">📊 المتوسط المتحرك: <b id="ma">100</b></div>
+<div class="stat">📊 RSI: <b id="rsi">50</b></div>
+</div>
+
+<div id="log"></div>
+
+<script>
+let balance = 1000;
+let holdings = 0;
+let prices = [];
+let price = 100;
+const MA_PERIOD = 20;
+const RSI_PERIOD = 14;
+const RISK_PERCENT = 0.2;
+const chartContainer = document.getElementById('chartContainer');
+const logDiv = document.getElementById("log");
+
+// إعداد الشارت
+const chart = LightweightCharts.createChart(chartContainer, {
+    layout: { backgroundColor: '#ffffff', textColor: '#000' },
+    grid: { vertLines: { color:'#eee' }, horzLines:{ color:'#eee' } },
+    width: chartContainer.clientWidth,
+    height: 400,
+});
+const candleSeries = chart.addCandlestickSeries();
+const orderBlockSeries = chart.addLineSeries({ color:'blue', lineWidth:3, priceLineVisible:false });
+const fvgSeries = chart.addLineSeries({ color:'orange', lineWidth:3, priceLineVisible:false });
+const buySellSeries = chart.addCandlestickSeries({ upColor:'green', downColor:'red', borderVisible:false, wickVisible:false });
+
+// دوال مساعدة
+function calculateMA() {
+    if(prices.length<MA_PERIOD) return price;
+    return prices.slice(-MA_PERIOD).reduce((a,b)=>a+b,0)/MA_PERIOD;
+}
+function calculateRSI() {
+    if(prices.length<RSI_PERIOD+1) return 50;
+    let gains=0, losses=0;
+    for(let i=prices.length-RSI_PERIOD;i<prices.length;i++){
+        let diff=prices[i]-prices[i-1];
+        if(diff>0) gains+=diff; else losses-=diff;
+    }
+    if(losses===0) return 100;
+    return 100 - (100/(1+gains/losses));
+}
+function updateUI(ma,rsi){
+    document.getElementById("balance").textContent = balance.toFixed(2);
+    document.getElementById("holdings").textContent = holdings.toFixed(2);
+    document.getElementById("price").textContent = price.toFixed(2);
+    document.getElementById("ma").textContent = ma.toFixed(2);
+    document.getElementById("rsi").textContent = rsi.toFixed(2);
+}
+function logTrade(msg,type=""){ logDiv.innerHTML = `<div class="${type} signal">${msg}</div>` + logDiv.innerHTML; }
+
+// تحديث السعر وشموع جديدة
+setInterval(()=>{
+    const open = price;
+    price = Math.max(1, price + (Math.random()-0.5)*5);
+    const close = price;
+    const high = Math.max(open,close)+Math.random()*2;
+    const low = Math.min(open,close)-Math.random()*2;
+    prices.push(close);
+    if(prices.length>100) prices.shift();
+    candleSeries.update({ time: Date.now()/1000, open, high, low, close });
+},2000);
+
+// البوت الاحترافي مع إشارات MT5
+setInterval(()=>{
+    const ma = calculateMA();
+    const rsi = calculateRSI();
+    const lastHigh = Math.max(...prices.slice(-5,-1));
+    const lastLow = Math.min(...prices.slice(-5,-1));
+
+    const bosBuy = price > lastHigh;
+    const bosSell = price < lastLow;
+    const obBuy = price <= lastLow;
+    const obSell = price >= lastHigh;
+    const fvgBuy = price < ma*0.99;
+    const fvgSell = price > ma*1.01;
+
+    // رسم Order Block
+    orderBlockSeries.update({ time: Date.now()/1000, value: lastHigh });
+    orderBlockSeries.update({ time: Date.now()/1000, value: lastLow });
+    // رسم FVG
+    fvgSeries.update({ time: Date.now()/1000, value: ma*0.99 });
+    fvgSeries.update({ time: Date.now()/1000, value: ma*1.01 });
+
+    // Buy
+    if(bosBuy && obBuy && fvgBuy && rsi<30){
+        const invest = balance*RISK_PERCENT;
+        const qty = invest/price;
+        balance -= invest; holdings += qty;
+        logTrade(`🟢 شراء تلقائي ${qty.toFixed(2)} وحدة عند ${price.toFixed(2)}$`,"green");
+        buySellSeries.update({ time: Date.now()/1000, open:price-0.5, high:price, low:price-1, close:price+0.5 });
+    }
+    // Sell
+    if(bosSell && obSell && fvgSell && rsi>70 && holdings>0){
+        balance += holdings*price; logTrade(`🔴 بيع تلقائي ${holdings.toFixed(2)} وحدة عند ${price.toFixed(2)}$`,"red"); holdings=0;
+        buySellSeries.update({ time: Date.now()/1000, open:price+0.5, high:price+1, low:price, close:price-0.5 });
+    }
+
+    updateUI(ma,rsi);
+},4000);
+
+updateUI(price,50);
+</script>
+
+</body>
+</html>
